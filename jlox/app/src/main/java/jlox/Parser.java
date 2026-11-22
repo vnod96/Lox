@@ -1,5 +1,6 @@
 package jlox;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static jlox.TokenType.BANG;
@@ -16,6 +17,7 @@ import static jlox.TokenType.MINUS;
 import static jlox.TokenType.NIL;
 import static jlox.TokenType.NUMBER;
 import static jlox.TokenType.PLUS;
+import static jlox.TokenType.PRINT;
 import static jlox.TokenType.RIGHT_PAREN;
 import static jlox.TokenType.SEMICOLON;
 import static jlox.TokenType.SLASH;
@@ -32,13 +34,32 @@ public class Parser {
         this.tokens = tokens;
     }
 
-    Expr parse() {
-        try {
-            return expression();
-        }catch (ParseError e){
-            return null;
+    List<Stmt> parse() {
+        List<Stmt> statements = new ArrayList<>();
+        while(!isAtEnd()) {
+            statements.add(statement());
         }
+        return statements;
     }
+
+    private Stmt statement() {
+        if(match(PRINT)) return printStatement();
+        return expressionStatement();
+    }
+
+    private Stmt expressionStatement() {
+        Expr expression = expression();
+        consume(SEMICOLON, "Expect ';' after value.");
+        return new Stmt.Expression(expression);
+    }
+
+    private Stmt printStatement() {
+        Expr value = expression();
+        consume(SEMICOLON, "Expect ';' after expression.");
+        return new Stmt.Print(value);
+    }
+
+
 
     private Expr expression() {
         return equality();
