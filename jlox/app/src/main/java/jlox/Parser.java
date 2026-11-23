@@ -1,29 +1,41 @@
 package jlox;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
+import static jlox.TokenType.AND;
 import static jlox.TokenType.BANG;
 import static jlox.TokenType.BANG_EQUAL;
+import static jlox.TokenType.ELSE;
 import static jlox.TokenType.EOF;
+import static jlox.TokenType.EQUAL;
 import static jlox.TokenType.EQUAL_EQUAL;
 import static jlox.TokenType.FALSE;
+import static jlox.TokenType.FOR;
 import static jlox.TokenType.GREATER;
 import static jlox.TokenType.GREATER_EQUAL;
+import static jlox.TokenType.IDENTIFIER;
+import static jlox.TokenType.IF;
+import static jlox.TokenType.LEFT_BRACE;
 import static jlox.TokenType.LEFT_PAREN;
 import static jlox.TokenType.LESS;
 import static jlox.TokenType.LESS_EQUAL;
 import static jlox.TokenType.MINUS;
 import static jlox.TokenType.NIL;
 import static jlox.TokenType.NUMBER;
+import static jlox.TokenType.OR;
 import static jlox.TokenType.PLUS;
 import static jlox.TokenType.PRINT;
+import static jlox.TokenType.RIGHT_BRACE;
 import static jlox.TokenType.RIGHT_PAREN;
 import static jlox.TokenType.SEMICOLON;
 import static jlox.TokenType.SLASH;
 import static jlox.TokenType.STAR;
 import static jlox.TokenType.STRING;
 import static jlox.TokenType.TRUE;
+import static jlox.TokenType.VAR;
+import static jlox.TokenType.WHILE;
 
 // Recursive Descent Parsing
 public class Parser {
@@ -37,14 +49,118 @@ public class Parser {
     List<Stmt> parse() {
         List<Stmt> statements = new ArrayList<>();
         while(!isAtEnd()) {
-            statements.add(statement());
+            statements.add(declaration());
         }
         return statements;
     }
 
+    private Stmt declaration() {
+        try {
+            if(match(VAR)) return varDeclaration();
+            return statement();
+        } catch(ParseError error ) {
+            synchronize();
+            return null;
+        }
+    }
+
+    private Stmt varDeclaration() {
+        Token name = consume(IDENTIFIER, "Expect variable name.");
+        Expr initializer = null;
+        if(match(EQUAL)) {
+            initializer = expression();
+        }
+        consume(SEMICOLON, "Expect ';' after variable declaration.");
+        return new Stmt.Var(name, initializer);
+    }
+
     private Stmt statement() {
+        if(match(FOR)) return forStatement();
+        if(match(IF)) return ifStatement();
         if(match(PRINT)) return printStatement();
+        if(match(WHILE)) return whileStatement();
+        if(match(LEFT_BRACE)) return new Stmt.Block(block());
         return expressionStatement();
+    }
+
+    private Stmt forStatement() {
+        consume(LEFT_PAREN, "Expect '(' after 'for'.");
+        Stmt initializer;
+        if(match(SEMICOLON)) {
+            initializer = null;
+        } else if(match(VAR)) {
+            initializer = varDeclaration();
+        } else {
+            initializer = expressionStatement();
+        }
+
+        Expr condition = null;
+        if(!check(SEMICOLON)) {
+            condition = expression();
+        }
+        consume(SEMICOLON, "Expect ';' after loop condition.");
+
+        Expr increment = null;
+        if(!check(RIGHT_PAREN)) {
+            increment = expression();
+        }
+
+        consume(RIGHT_PAREN, "Expect ')' after for clauses.");
+
+        Stmt body = statement();
+        if (increment != null) {
+            body = new Stmt.Block(
+                    Arrays.asList(
+                            body,
+                            new Stmt.Expression(increment)
+                    )
+            );
+        }
+
+        if(condition == null) {
+            condition = new Expr.Literal(true);
+        }
+        body = new Stmt.While(condition, body);
+
+        if(initializer != null) {
+            body = new Stmt.Block(
+                    Arrays.asList(
+                            initializer, body
+                    )
+            );
+        }
+        return body;
+    }
+
+    private Stmt whileStatement() {
+        consume(LEFT_PAREN, "Expect '(' after 'while' .");
+        Expr condition = expression();
+        consume(RIGHT_PAREN, "Expect ')' after while statement.");
+        Stmt body = statement();
+        return new Stmt.While(condition, body);
+    }
+
+    private Stmt ifStatement() {
+        consume(LEFT_PAREN, "Expect '(' after 'if'.");
+        Expr condition = expression();
+        consume(RIGHT_PAREN, "Expect ')' after if condition.");
+
+        Stmt thenBranch = statement();
+        Stmt elseBranch = null;
+        if(match(ELSE)) {
+            elseBranch = statement();
+        }
+
+        return new Stmt.If(condition, thenBranch, elseBranch);
+    }
+
+    private List<Stmt> block() {
+        List<Stmt> statements = new ArrayList<>();
+        while(!check(RIGHT_BRACE) && !isAtEnd()) {
+            statements.add(declaration());
+        }
+        consume(RIGHT_BRACE, "Expect ')' after block.");
+        return statements;
     }
 
     private Stmt expressionStatement() {
@@ -62,7 +178,42 @@ public class Parser {
 
 
     private Expr expression() {
-        return equality();
+        return assignment();
+    }
+
+    private Expr assignment() {
+        Expr expr = or();
+        if(match(EQUAL)) {
+            Token equals = previous();
+            Expr value = expression();
+
+            if(expr instanceof Expr.Variable) {
+                Token name = ((Expr.Variable) expr).name;
+                return new Expr.Assign(name, value);
+            }
+            error(equals, "Invalid assignment target.");
+        }
+        return expr;
+    }
+
+    private Expr or() {
+        Expr expr = and();
+        while(match(OR)) {
+            Token operator = previous();
+            Expr right = and();
+            expr = new Expr.Logical(expr, operator, right);
+        }
+        return expr;
+    }
+
+    private Expr and() {
+        Expr expr = equality();
+        while(match(AND)) {
+            Token operator = previous();
+            Expr right = equality();
+            expr = new Expr.Logical(expr, operator, right);
+        }
+        return expr;
     }
 
     private Expr equality() {
@@ -127,6 +278,9 @@ public class Parser {
             Expr expr = expression();
             consume(RIGHT_PAREN, "Expect ')' after expression.");
             return new Expr.Grouping(expr);
+        }
+        if(match(IDENTIFIER)) {
+            return new Expr.Variable(previous());
         }
         throw  error(peek(), "Expect expression.");
     }
